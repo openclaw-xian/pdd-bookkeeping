@@ -37,7 +37,7 @@ worker-promo.mjs 运行在 ego 进程内：解析空间/找店 → 选数据源�
    - 取第 9 列（下标 8）「本月支出」= 推广花费；截图整页（fullPage，含店铺与月份行）；
    - 写 `推广花费.md`（来源标注月账单）和 `账单信息.md` 块。
 4. **关对比**：两个 `anq-checkbox-input`，第 2 个为「对比时间」；勾选则点掉；复核指标卡不含 `%`，必要时再点一次。
-5. **读数（总览）**：`readSpend()` 只扫长度为 <90 的卡片 div，分别解析「成交花费」「总花费」的第一个数值；`parseMoney()` 处理 `万/亿` 单位换算（例 `2.21 万` = <数量>）；读不到返回 null（状态 `warn`）。
+5. **读数（总览）**：`readSpend()` 只扫长度为 <90 的卡片 div，分别解析「成交花费」「总花费」的第一个数值；`parseMoney()` 处理 `万/亿` 单位换算（例 `2.21 万` = 22100）；读不到返回 null（状态 `warn`）。
 6. **月账单核对**（`verifyMonthly`，默认 true）：整月采集完总览后，用 `readMonthlyRowOnly()` 读同月月账单「本月支出」；**行没找到会自动重试一次**；最终 `spend` 取月账单精确值，`overviewSpend` 保留页面显示值，差异 ≤100 元视为一致（万显示四舍五入），否则状态 `warn`；并记录 `monthlyBillStatus`（`ok/not_generated/not_found/no_value/disabled/skipped_partial_month`）。
 7. **截图**：`page.screenshot` 到 `<periodDir>/<shotName>`（截图在核对前完成，是总览页）。
 8. **写文件**：

@@ -120,7 +120,7 @@ CSV 命名规则（方便人看）：
 
 ```json
 { "shop": "<店铺A>", "status": "done|skipped|pending|expired|missing|mismatch|failed",
-  "ok": true, "income": <金额>, "expense": -<金额>,
+  "ok": true, "income": "<金额>", "expense": "-<金额>",
   "rows": 1000, "matched": true, "zip": "...", "error": null, "needs": null, "wallSec": 19.3 }
 ```
 
