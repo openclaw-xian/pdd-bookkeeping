@@ -129,6 +129,14 @@ node <skill目录>/run.mjs suite-config.json
 
 首次指定 `ledgerRoot` 后会写入共享配置（默认 `%USERPROFILE%/.config/pdd/ledger.json`，可用 `PDD_LEDGER_CONFIG` 覆盖）。其他 skill 自动读取，不再重复询问；配置里只存目录指针，不存业务数据。
 
+## 并发模型
+
+- 总控按模块顺序执行；每个模块内部按 `concurrency` 并行跑店铺。
+- 一个店铺 job 独占一个 space + 一个 page；不同店铺 profile 不同，天然独立。
+- 同一 `goodsId` 不允许两个 job 同时改；记账是导出，不做商品写操作。
+- 并发数由 `concurrency` 或 `bills/promo/orders/kefu.concurrency` 控制。
+- 并发结果按店铺独立落账；失败不伪造成功。
+
 ## 多店铺约定
 
 - 一个 `profile` 只对应一个店铺，`profile` 是唯一身份。
