@@ -321,29 +321,68 @@ async function priorDataMatches(dateText, totals) {
 
 async function captureBottom(dateText) {
   await fs.mkdir(PERIOD_DIR, { recursive: true }).catch(() => {});
-  // 检测表格实际宽/高；0 行也截图，md 标记无数据
+  // 检测表格实际行数/总计；0 行也截图，md 标记无数据
   await dismissNotifications();
   const info = await tableInfo();
   if (!info) throw new Error("table_not_found:客服绩效表格未找到");
   const noData = info.rowCount === 0;
+  // 截图协议（踩坑后的结论）：
+  // 客服绩效表会随视口高度重排：captureBeyondViewport 一旦放大视口，先前量的坐标就失效、表格被截断。
+  // 所以：先把布局宽度钉到 1908（避免窄窗口下面板挤压），滚到顶，再从 y=0 截到「表格/共有 N 条 底部 + 余量」；
+  // 这个页面固定头部（右上角店铺名）在 y=0 处，正好一起进图。余量给足，宁可下面多一点空白。
   await page.evaluate(() => {
+    document.documentElement.setAttribute("data-ego-oldw", String(document.documentElement.style.width || ""));
+    document.documentElement.style.width = "1908px";
+    document.body.style.width = "1908px";
     const sc = document.scrollingElement || document.documentElement;
-    sc.scrollTop = sc.scrollHeight;
+    sc.scrollTop = 0;
   });
-  await page.waitForTimeout(600);
-  const width = Math.max(1908, info.tableRight + 24, info.docWidth);
-  const y = Math.max(0, info.tableTop - 120);
-  const height = Math.max(944, info.tableHeight + 220);
-  const tmp = PERIOD_DIR + "/." + JOB.pngName + ".tmp-" + Date.now() + ".png";
+  await page.waitForTimeout(1200);
+  const measure = () => page.evaluate(() => {
+    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const txt = (e) => (e ? (e.innerText || "").replace(/\s+/g, " ").trim() : "");
+    const sc = document.scrollingElement || document.documentElement;
+    const tables = [...document.querySelectorAll("table")].filter(vis);
+    const table = tables.find((t) => (t.innerText || "").includes("客服账号")) || null;
+    const tr = table ? table.getBoundingClientRect() : null;
+    const foot = [...document.querySelectorAll("div,span")].filter(vis)
+      .find((e) => /共有\s*\d+\s*条/.test(txt(e)) && txt(e).length < 30);
+    const fr = foot ? foot.getBoundingClientRect() : null;
+    return {
+      docW: Math.max(sc.scrollWidth, document.documentElement.scrollWidth),
+      docH: Math.max(sc.scrollHeight, document.documentElement.scrollHeight),
+      innerW: innerWidth, innerH: innerHeight,
+      tableBottom: tr ? Math.round(tr.bottom + sc.scrollTop) : 0,
+      footerBottom: fr ? Math.round(fr.bottom + sc.scrollTop) : 0
+    };
+  });
+  let geo = await measure();
+  let bottom = Math.max(geo.tableBottom, geo.footerBottom);
+  for (let i = 0; i < 3; i++) {
+    await page.waitForTimeout(400);
+    const g2 = await measure();
+    const b2 = Math.max(g2.tableBottom, g2.footerBottom);
+    geo = g2;
+    if (b2 <= bottom) break;
+    bottom = b2;
+  }
+  const width = Math.max(1908, geo.docW);
+  const height = Math.max(geo.innerH, bottom + 430);
   let data = null;
   try {
     const res = await page.cdp("Page.captureScreenshot", {
       format: "png",
       captureBeyondViewport: true,
-      clip: { x: 0, y, width, height, scale: 1 },
+      clip: { x: 0, y: 0, width, height, scale: 1 }
     });
     data = typeof res === "string" ? res : (res.data || res.result?.data);
   } catch (e) { log("cdp_screenshot_failed", String((e && e.message) || e)); }
+  await page.evaluate(() => {
+    document.documentElement.style.width = "";
+    document.body.style.width = "";
+  }).catch(() => {});
+  log("capture_fullpage", width + "x" + height + " bottom=" + bottom);
+  const tmp = PERIOD_DIR + "/." + JOB.pngName + ".tmp-" + Date.now() + ".png";
   if (data) await fs.writeFile(tmp, Buffer.from(data, "base64"));
   else await page.screenshot({ path: tmp, fullPage: true });
   const crypto = await import("node:crypto");
@@ -356,7 +395,8 @@ async function captureBottom(dateText) {
     const oldSha = crypto.createHash("sha256").update(old).digest("hex");
     existingSame = oldSha === sha;
   } catch (e) {}
-  if (!existingSame && await priorDataMatches(dateText, info.totals)) existingSame = true;
+  const targetExists = await fs.access(target).then(() => true).catch(() => false);
+  if (!existingSame && targetExists && await priorDataMatches(dateText, info.totals)) existingSame = true;
   if (existingSame) {
     await fs.unlink(tmp).catch(() => {});
   } else {
@@ -377,7 +417,7 @@ async function writeInfo(cap, dateText) {
     "| 期间 | " + JOB.from + " ~ " + JOB.to + " |",
     "| 日期回读 | " + dateText + " |",
     "| 截图 | `" + path.basename(cap.png) + "` |",
-    "| 尺寸 | " + cap.width + "×" + cap.height + "（页面底部完整表格） |",
+    "| 尺寸 | " + cap.width + "×" + cap.height + "（含右上角店铺名 + 完整表格 + 底部「共有 N 条」） |",
     "| 表格行数 | " + cap.tableRows + " |",
     "| 数据状态 | " + (cap.noData ? "无数据（0 行，仍保留空表截图）" : "有数据") + " |",
     "| 文件大小 | " + raw.length + " 字节 |",

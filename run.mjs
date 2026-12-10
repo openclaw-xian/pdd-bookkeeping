@@ -137,16 +137,16 @@ async function runModule(m) {
   const timeout = Number((CFG[m] && CFG[m].timeoutSec) || CFG.moduleTimeoutSec || (m === "bills" ? 1800 : m === "promo" ? 1200 : 600));
   console.log("\n===== MODULE " + m + " =====");
   const started = Date.now();
-  const childProc = spawn(process.execPath, [childFile, cfgPath], { cwd: child.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-  let stdout = "", stderr = "";
-  childProc.stdout.on("data", (d) => { stdout += d.toString(); process.stdout.write(d); });
-  childProc.stderr.on("data", (d) => { stderr += d.toString(); process.stderr.write(d); });
+  // 受限沙箱里子进程管道可能 EPERM：stdout/stderr 直接写日志文件，不建 pipe。
+  const logHandle = await fs.open(logPath, "w");
+  const childProc = spawn(process.execPath, [childFile, cfgPath], { cwd: child.cwd, stdio: ["ignore", logHandle.fd, logHandle.fd], windowsHide: true });
   const timer = setTimeout(() => { try { childProc.kill(); } catch (e) {} }, timeout * 1000);
   const exitCode = await new Promise((res) => childProc.on("exit", (code) => res(code === null ? -1 : code)));
   clearTimeout(timer);
-  await fs.writeFile(logPath, stdout + stderr, "utf8").catch(() => {});
+  await logHandle.close().catch(() => {});
+  const logText = await fs.readFile(logPath, "utf8").catch(() => "");
   let childReport = null;
-  const rm = stdout.match(/REPORT=(.+)/);
+  const rm = logText.match(/REPORT=(.+)/);
   if (rm) { try { childReport = JSON.parse(await fs.readFile(rm[1].trim(), "utf8")); } catch {} }
   const stores = [];
   for (const s of useShops) {
@@ -174,6 +174,8 @@ function moduleFiles(m, files) {
   const [exact, re] = rules[m] || [];
   return (files || []).filter((f) => f === exact || (re && re.test(f)));
 }
+
+console.log("PRODUCT_ROOT=" + ROOT + "/<店铺>/" + periodDir + "/  （业务产物；操作留痕在 " + LEDGER_ROOT + "/店铺/<店铺>/）");
 
 const results = [];
 for (const m of modules) {

@@ -476,7 +476,7 @@ function buildManifest(r) {
     "| CSV 总行数 | " + r.rows + " 行（含 " + r.bad + " 行非数据行） |",
     "| 收入合计 | " + r.income.toFixed(2) + " 元" + (r.pageSummary ? "（页面 " + r.pageSummary.incomeN + " 笔）" : "") + " |",
     "| 支出合计 | " + r.expense.toFixed(2) + " 元" + (r.pageSummary ? "（页面 " + r.pageSummary.expenseN + " 笔）" : "") + " |",
-    "| 日期范围核对 | " + r.dateMin + " ~ " + r.dateMax + (r.dateOk ? " ✅" : " ❌") + " |",
+    "| 日期范围核对 | " + r.dateMin + " ~ " + r.dateMax + (r.dateOk ? " ✅" : (r.dateSubset && r.matched ? " ✅（区间内无流水：起日 " + JOB.from + " 无数据）" : " ❌")) + " |",
     "| 与页面查询汇总 | " + (r.matched === null ? "未比对（无页面参考值）" : r.matched ? "一致 ✅" : "不一致 ❌") + " |",
     "",
     "## CSV 结构备注",
@@ -640,11 +640,12 @@ async function runExportFlow(tasks, rec) {
   await fs.writeFile(PERIOD_DIR + "/" + csvName, csvBytes);
   const stats = parseCsv(csvBytes);
   const dateOk = stats.dateMin === JOB.from && stats.dateMax === JOB.to;
+  const dateSubset = !!(stats.dateMin && stats.dateMax && stats.dateMin >= JOB.from && stats.dateMax <= JOB.to);
   const matched = pageSummary ? Math.abs(stats.income - pageSummary.income) < 0.005 && Math.abs(stats.expense - pageSummary.expense) < 0.005 : null;
   const applyTimeText = (applyTime && applyTime.text) || (ts ? ts.replace(/-(\d{2})-(\d{2})/g, " $1:$2").replace(/-/g, "-") : null);
   const manifest = buildManifest({
     zipName, csvName, originalCsvName, rows: stats.rows, bad: stats.bad, income: stats.income, expense: stats.expense,
-    dateMin: stats.dateMin, dateMax: stats.dateMax, dateOk, matched, pageSummary: pageSummary || null,
+    dateMin: stats.dateMin, dateMax: stats.dateMax, dateOk, dateSubset, matched, pageSummary: pageSummary || null,
     applyTime: applyTimeText,
   });
   await fs.writeFile(PERIOD_DIR + "/账单信息.md", await withPromoBlock(manifest), "utf8");
@@ -689,11 +690,12 @@ async function runCollectFlow(tasks, rec) {
   await fs.writeFile(PERIOD_DIR + "/" + csvName, csvBytes);
   const stats = parseCsv(csvBytes);
   const dateOk = stats.dateMin === JOB.from && stats.dateMax === JOB.to;
+  const dateSubset = !!(stats.dateMin && stats.dateMax && stats.dateMin >= JOB.from && stats.dateMax <= JOB.to);
   const pageSummary = (rec && rec.pageSummary) || null;
   const matched = pageSummary ? Math.abs(stats.income - pageSummary.income) < 0.005 && Math.abs(stats.expense - pageSummary.expense) < 0.005 : null;
   await fs.writeFile(PERIOD_DIR + "/账单信息.md", await withPromoBlock(buildManifest({
     zipName, csvName, originalCsvName, rows: stats.rows, bad: stats.bad, income: stats.income, expense: stats.expense,
-    dateMin: stats.dateMin, dateMax: stats.dateMax, dateOk, matched, pageSummary,
+    dateMin: stats.dateMin, dateMax: stats.dateMax, dateOk, dateSubset, matched, pageSummary,
     applyTime: (applyTime && applyTime.text) || null,
   })), "utf8");
   await upsertTask(tasks, rec, {

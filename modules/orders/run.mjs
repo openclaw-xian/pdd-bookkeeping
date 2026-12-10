@@ -141,7 +141,7 @@ async function runOne(store, i, mode = "run") {
   await fs.writeFile(wrapper, "globalThis.__JOB = " + JSON.stringify(job) + ";\nawait import('file:///" + WORKER + "');\n", "utf8");
   const started = Date.now();
   const child = spawn(EGO, ["nodejs", "-e", "await import('file:///" + wrapper + "')"], { stdio: "ignore", windowsHide: true });
-  const timer = setTimeout(() => { try { child.kill(); } catch (e) {} }, Number(CFG.jobTimeoutSec || 300) * 1000);
+  const timer = setTimeout(() => { try { child.kill(); } catch (e) {} }, Number(CFG.jobTimeoutSec || 600) * 1000);
   await new Promise((res) => child.on("exit", res));
   clearTimeout(timer);
   let result = null;

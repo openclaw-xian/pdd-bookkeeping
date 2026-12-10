@@ -77,7 +77,7 @@ node <skill目录>/run.mjs <config.json>
 | `ego` | 自动探测 | ego-browser 路径 |
 | `worker` | 同目录 | worker 脚本路径 |
 | `runtimeDir` | 系统临时目录 | job 包装文件目录 |
-| `jobTimeoutSec` | 300 | 单店超时 |
+| `jobTimeoutSec` | 600 | 单店超时（5 分钟导出冷却 + 生成排队） |
 | `allowC` | false | 允许根目录在 C 盘 |
 
 ## 自检 doctor（只读，不导出）

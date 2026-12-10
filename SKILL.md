@@ -74,6 +74,18 @@ node <skill目录>/run.mjs suite-config.json
 └─ <店铺>-客服绩效-*.png + 客服绩效.md
 ```
 
+**`root` 就是业务产物根，不会自动落到 `店铺/` 下面。**
+
+两棵树要分清：
+
+```text
+业务产物：<root>/<店铺>/<期间>/
+操作留痕：<ledgerRoot>/店铺/<店铺>/<模块>/<YYYY-MM>/操作记录.jsonl
+```
+
+想让业务产物和账本同树，就把 `root` 配成 `<ledgerRoot>/店铺`。
+总控启动时会打印 `PRODUCT_ROOT=...`，跑完以实际目录为准。
+
 总控产物：
 
 ```

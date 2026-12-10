@@ -349,7 +349,8 @@ async function clickText(text) {
 async function setDateRange() {
   const startMonth = Number(JOB.from.slice(5, 7));
   const startDay = Number(JOB.from.slice(8, 10));
-  const endPlus = JOB.to;
+  // 页面结束时间 00:00:00 不含结束日（左闭右开）→ 目标止日必须 +1 天
+  const endPlus = plusDays(JOB.to, 1);
   const endMonth = Number(endPlus.slice(5, 7));
   const endDay = Number(endPlus.slice(8, 10));
   const expected = dtText(JOB.from) + " ~ " + dtText(endPlus);
@@ -483,27 +484,92 @@ async function markExportDone() {
 }
 
 async function findReportDownload(pg = page) {
-  const expected = JOB.from + " 00:00 到 " + JOB.to + " 00:00";
-  return pg.evaluate(({ expected }) => {
+  const endPlus = plusDays(JOB.to, 1);
+  const expected = JOB.from + " 00:00 到 " + endPlus + " 00:00";
+  return pg.evaluate(({ expected, fromIso, endPlusIso }) => {
     const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
     const txt = (e) => (e ? (e.innerText || "").replace(/\s+/g, " ").trim() : "");
     for (const e of document.querySelectorAll("div,span")) {
       if (!vis(e)) continue;
       const s = txt(e);
       if (!s.includes("拼单成功时间")) continue;
-      const ok = s.includes(expected) || (s.includes(JOB.from) && s.includes(JOB.to));
+      // 只认「起日 00:00 到 止日+1 00:00」这一条：旧区间的老报表不能被误匹配
+      const ok = s.includes(expected) || (s.includes(fromIso) && s.includes(endPlusIso));
       if (!ok) continue;
       let node = e;
       for (let up = 0; up < 8 && node; up++, node = node.parentElement) {
         const btn = [...node.querySelectorAll("button,span,div,a")].find((b) => vis(b) && txt(b) === "下载报表");
         if (btn) {
+          // 标记按钮：后续用 DOM click，避免坐标点击被浮层遮挡
+          btn.setAttribute("data-ego-download", "1");
           const r = btn.getBoundingClientRect();
           return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), expected };
         }
       }
     }
     return null;
-  }, { expected }).catch(() => null);
+  }, { expected, fromIso: JOB.from, endPlusIso: endPlus }).catch(() => null);
+}
+
+// 关闭会遮挡下载按钮的浮层（右上「新消息」等）：Esc + 把浮层容器隐藏
+async function closeFloatingOverlays(pg) {
+  try { await pg.keyboard.press("Escape"); } catch (e) {}
+  const hid = await pg.evaluate(() => {
+    let n = 0;
+    const hosts = [];
+    for (const e of document.querySelectorAll("div")) {
+      const s = (e.innerText || "").replace(/\s+/g, " ").trim();
+      if (!/^新消息/.test(s)) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < 200 || r.height < 100) continue;
+      hosts.push(e);
+    }
+    for (const e of hosts) {
+      let top = e;
+      for (let up = 0; up < 6 && top.parentElement; up++) {
+        const pt = (top.parentElement.innerText || "").replace(/\s+/g, " ").trim();
+        if (!/^新消息/.test(pt)) break;
+        top = top.parentElement;
+      }
+      try { top.style.display = "none"; n++; } catch (err) {}
+    }
+    return n;
+  }).catch(() => 0);
+  if (hid) await pg.waitForTimeout(300);
+  return hid;
+}
+
+// 点「下载报表」：先确认按钮中心点没被浮层挡住，再真实鼠标点击（DOM click 不会触发下载）
+async function clickDownloadButton(pg, dlBtn) {
+  const probe = await pg.evaluate(() => {
+    const b = document.querySelector('[data-ego-download="1"]');
+    if (!b) return null;
+    try { b.scrollIntoView({ block: "center" }); } catch (e) {}
+    const r = b.getBoundingClientRect();
+    const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2);
+    const top = document.elementFromPoint(x, y);
+    const hit = !!top && (top === b || b.contains(top) || (b.parentElement && (b.parentElement === top || b.parentElement.contains(top))));
+    return { x, y, hit, topText: top ? (top.innerText || "").replace(/\s+/g, " ").trim().slice(0, 40) : null };
+  }).catch(() => null);
+  if (probe && probe.hit) {
+    try {
+      await pg.mouse.move(probe.x, probe.y);
+      await pg.waitForTimeout(200);
+      await pg.mouse.click(probe.x, probe.y);
+      return "mouse";
+    } catch (e) {}
+  }
+  try {
+    await pg.click('css=[data-ego-download="1"]', { timeout: 8000, label: "download report" });
+    return "click(covered:" + (probe ? probe.topText : "?") + ")";
+  } catch (e) {}
+  const domOk = await pg.evaluate(() => {
+    const b = document.querySelector('[data-ego-download="1"]');
+    if (!b) return false;
+    try { b.click(); } catch (e) { return false; }
+    return true;
+  }).catch(() => false);
+  return domOk ? "dom" : "none";
 }
 
 async function acquireDownloadLock() {
@@ -547,8 +613,9 @@ async function tryReuseExistingReport() {
       await fs.mkdir(PERIOD_DIR, { recursive: true }).catch(() => {});
       const dest = path.join(PERIOD_DIR, JOB.csvName);
       let usedDest = dest, usedName = JOB.csvName, targetLocked = false;
-      const downloadP = pg.waitForEvent("download", { timeout: 25000 }).catch(() => null);
-      await pg.mouse.click(btn.x, btn.y);
+      await closeFloatingOverlays(pg);
+      const downloadP = pg.waitForEvent("download", { timeout: 45000 }).catch(() => null);
+      await clickDownloadButton(pg, btn);
       const dl = await downloadP;
       if (!dl) throw new Error("reuse_download_no_event");
       let srcName = "";
@@ -683,7 +750,9 @@ async function exportOrders() {
     dlBtn = await findReportDownload(expPage);
     if (!dlBtn) await expPage.waitForTimeout(1000);
   }
-  if (!dlBtn) throw new Error("report_not_found_for_range:" + JOB.from + "~" + JOB.to);
+  if (!dlBtn) throw new Error("report_not_found_for_range:" + JOB.from + "~" + plusDays(JOB.to, 1) + "（含止日 +1 天）");
+  const hidOverlays = await closeFloatingOverlays(expPage);
+  if (hidOverlays) log("overlay_hidden", hidOverlays);
 
   const lock = await acquireDownloadLock();
   try {
@@ -694,9 +763,20 @@ async function exportOrders() {
     const before = await fs.readdir(DOWNLOADS).catch(() => []);
 
     // 主路径：ego download 事件，直接 saveAs；不再轮询共享 Downloads
-    const downloadP = expPage.waitForEvent("download", { timeout: 25000 }).catch(() => null);
-    await expPage.mouse.click(dlBtn.x, dlBtn.y);
-    const dl = await downloadP;
+    const downloadP = expPage.waitForEvent("download", { timeout: 45000 }).catch(() => null);
+    let how = await clickDownloadButton(expPage, dlBtn);
+    let dl = await downloadP;
+    if (!dl) {
+      // 没触发：再关一次浮层、重新定位按钮，补点一次
+      await closeFloatingOverlays(expPage);
+      const again = await findReportDownload(expPage);
+      if (again) dlBtn = again;
+      const p2 = expPage.waitForEvent("download", { timeout: 45000 }).catch(() => null);
+      how += "+retry";
+      await clickDownloadButton(expPage, dlBtn);
+      dl = await p2;
+    }
+    log("download_click", how, dl ? "event" : "no_event");
     if (dl) {
       try { srcName = dl.suggestedFilename(); } catch (e) {}
       log("download_via_event", srcName);
@@ -723,12 +803,12 @@ async function exportOrders() {
     // 兼容路径：download 事件不可用时，用点击前后的 Downloads 差异（已点击，不再重复点）
     log("download_via_poll");
     let added = null;
-    for (let i = 0; i < 30 && !added; i++) {
+    for (let i = 0; i < 45 && !added; i++) {
       await expPage.waitForTimeout(1000);
       const after = await fs.readdir(DOWNLOADS).catch(() => []);
       added = after.find((f) => !before.includes(f) && f.includes("orders_export"));
     }
-    if (!added) throw new Error("download_file_not_found");
+    if (!added) throw new Error("download_file_not_found(click=" + how + ",overlayHidden=" + hidOverlays + ")");
     const src = path.join(DOWNLOADS, added);
     // 浏览器下载句柄会锁文件：先结束 task（关页面）释放句柄，再复制
     if (task) { try { await task.finish({ keep: [] }); } catch (e) {} task = null; page = null; expPage = null; }

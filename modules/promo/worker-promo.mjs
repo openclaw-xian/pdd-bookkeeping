@@ -232,17 +232,24 @@ async function readSpend() {
     for (const el of document.querySelectorAll("div")) {
       if (!vis(el)) continue;
       const t = txt(el);
-      if (/成交花费|总花费/.test(t) && t.length < 90) out.push(t);
+      if (!/花费/.test(t)) continue;
+      if (t.length >= 90) continue;
+      // 只收「XX花费(元) 数值」这种指标卡，避免把图表/说明文字混进来
+      if (!/^[^\s]{0,12}花费\s*[（(]元[）)]/.test(t)) continue;
+      out.push(t);
     }
-    return out.slice(0, 12);
+    return out.slice(0, 20);
   });
-  const spendText = cards.find((t) => /成交花费/.test(t)) || "";
-  const totalText = cards.find((t) => /总花费/.test(t)) || "";
+  const isPerOrder = (t) => /每笔|每单|笔均/.test(t);
+  // 总览页「花费(元)」才是推广总花费；「每笔净成交花费」「每笔成交花费」是单均指标，不能当花费
+  const spendText = cards.find((t) => /^花费/.test(t) && !isPerOrder(t))
+    || cards.find((t) => /成交花费/.test(t) && !isPerOrder(t)) || "";
+  const totalText = cards.find((t) => /^总花费/.test(t) && !isPerOrder(t)) || "";
   return {
     text: spendText,
-    spend: parseMoney(spendText, "成交花费"),
+    spend: parseMoney(spendText, /^花费/.test(spendText) ? "花费" : "成交花费"),
     total: parseMoney(totalText, "总花费"),
-    cards: cards.slice(0, 4),
+    cards: cards.slice(0, 6),
   };
 }
 
